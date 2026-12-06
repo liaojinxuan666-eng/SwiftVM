@@ -36,7 +36,7 @@ struct LinuxVM: Identifiable, Codable, Hashable {
 final class Machines: ObservableObject {
     static let shared = Machines()
 
-    static var rootDirectory: URL {
+    nonisolated static var rootDirectory: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dir = docs.appendingPathComponent("Machines", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
