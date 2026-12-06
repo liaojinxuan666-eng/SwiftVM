@@ -1,0 +1,112 @@
+name: Build Linux 16K Kernel & Distro Rootfs
+
+on:
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: "Distro rootfs to build"
+        type: choice
+        default: debian
+        options:
+          - alpine
+          - debian
+          - ubuntu
+          - arch
+      build_kernel:
+        description: "Build shared 16KB-page ARM64 Linux Image"
+        type: boolean
+        default: true
+      disk_size_mb:
+        description: "Rootfs disk image size in MB"
+        type: string
+        default: "1024"
+
+jobs:
+  build-kernel:
+    if: ${{ inputs.build_kernel }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install ARM64 cross-toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev curl xz-utils
+
+      - name: Download latest Linux 6.12 LTS & build 16KB ARM64 Image
+        run: |
+          URL=$(curl -fsSL https://www.kernel.org/releases.json | python3 -c "import json,sys; r=[x['source'] for x in json.load(sys.stdin)['releases'] if x['version'].startswith('6.12.') and x.get('source')]; print(r[0])")
+          echo "Downloading $URL"
+          curl -fSL "$URL" -o linux.tar.xz
+          mkdir -p linux && tar -xf linux.tar.xz --strip-components=1 -C linux
+          cd linux
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+          ./scripts/config \
+            --enable CONFIG_ARM64_16K_PAGES \
+            --enable CONFIG_SERIAL_AMBA_PL011 \
+            --enable CONFIG_SERIAL_AMBA_PL011_CONSOLE \
+            --enable CONFIG_RTC_DRV_PL031 \
+            --enable CONFIG_PCI_HOST_GENERIC \
+            --enable CONFIG_VIRTIO \
+            --enable CONFIG_VIRTIO_PCI \
+            --enable CONFIG_VIRTIO_BLK \
+            --enable CONFIG_VIRTIO_NET \
+            --enable CONFIG_VIRTIO_BALLOON \
+            --enable CONFIG_EXT4_FS \
+            --enable CONFIG_DEVTMPFS \
+            --enable CONFIG_DEVTMPFS_MOUNT \
+            --enable CONFIG_TMPFS
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) Image
+          mkdir -p ../out
+          cp arch/arm64/boot/Image ../out/Image
+          ls -lh ../out/Image
+
+      - name: Upload 16KB ARM64 Kernel Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftvm-kernel-16k
+          path: out/Image
+
+  build-rootfs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install rootfs tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap qemu-user-static e2fsprogs curl tar zstd
+
+      - name: Build ${{ inputs.distro }} ARM64 rootfs.img
+        env:
+          DISTRO: ${{ inputs.distro }}
+          DISK_MB: ${{ inputs.disk_size_mb }}
+        run: |
+          mkdir -p rootfs out
+          if [ "$DISTRO" = "alpine" ]; then
+            curl -fSL https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.3-aarch64.tar.gz -o alpine.tar.gz
+            sudo tar -xzf alpine.tar.gz -C rootfs
+            printf '#!/bin/sh\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs /dev 2>/dev/null || true\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\necho "Welcome to Alpine ARM64 on SwiftVM!"\nexec /bin/sh -l\n' | sudo tee rootfs/sbin/swiftvm-init >/dev/null
+            sudo chmod +x rootfs/sbin/swiftvm-init
+          elif [ "$DISTRO" = "debian" ]; then
+            sudo debootstrap --arch=arm64 --variant=minbase --include=systemd-sysv,iproute2,procps,nano,ca-certificates bookworm rootfs http://deb.debian.org/debian
+            sudo chroot rootfs passwd -d root
+            sudo mkdir -p rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
+            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I $TERM\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
+          elif [ "$DISTRO" = "ubuntu" ]; then
+            sudo debootstrap --arch=arm64 --variant=minbase --include=systemd-sysv,iproute2,procps,nano,ca-certificates noble rootfs http://ports.ubuntu.com/ubuntu-ports
+            sudo chroot rootfs passwd -d root
+            sudo mkdir -p rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
+            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I $TERM\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
+          elif [ "$DISTRO" = "arch" ]; then
+            curl -fSL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz -o arch.tar.gz
+            sudo tar -xzf arch.tar.gz -C rootfs
+            sudo mkdir -p rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
+            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I $TERM\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
+          fi
+
+          sudo mkfs.ext4 -d rootfs -F "out/${DISTRO}-rootfs.img" "${DISK_MB}M"
+          ls -lh "out/${DISTRO}-rootfs.img"
+
+      - name: Upload ${{ inputs.distro }} rootfs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftvm-rootfs-${{ inputs.distro }}
+          path: out/${{ inputs.distro }}-rootfs.img
