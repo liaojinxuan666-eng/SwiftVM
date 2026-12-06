@@ -6,7 +6,7 @@ on:
       distro:
         description: "Distro rootfs to build"
         type: choice
-        default: debian
+        default: alpine
         options:
           - alpine
           - debian
@@ -15,7 +15,7 @@ on:
       build_kernel:
         description: "Build shared 16KB-page ARM64 Linux Image"
         type: boolean
-        default: true
+        default: false
       disk_size_mb:
         description: "Rootfs disk image size in MB"
         type: string
@@ -83,23 +83,32 @@ jobs:
           if [ "$DISTRO" = "alpine" ]; then
             curl -fSL https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.3-aarch64.tar.gz -o alpine.tar.gz
             sudo tar -xzf alpine.tar.gz -C rootfs
-            printf '#!/bin/sh\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs /dev 2>/dev/null || true\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\necho "Welcome to Alpine ARM64 on SwiftVM!"\nexec /bin/sh -l\n' | sudo tee rootfs/sbin/swiftvm-init >/dev/null
+            printf 'nameserver 10.0.2.3\nnameserver 8.8.8.8\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
+            printf '#!/bin/sh\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs /dev 2>/dev/null || true\nmkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null || true\nhostname swiftvm\nip link set lo up 2>/dev/null || ifconfig lo up\nip link set eth0 up 2>/dev/null || ifconfig eth0 up\nip addr add 10.0.2.15/24 dev eth0 2>/dev/null || ifconfig eth0 10.0.2.15 netmask 255.255.255.0\nip route add default via 10.0.2.2 2>/dev/null || route add default gw 10.0.2.2\nexport TERM=xterm-256color\nexport HOME=/root\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\necho "Welcome to Alpine ARM64 on SwiftVM! (IP: 10.0.2.15)"\nexec setsid cttyhack /bin/sh -l\n' | sudo tee rootfs/sbin/swiftvm-init >/dev/null
             sudo chmod +x rootfs/sbin/swiftvm-init
           elif [ "$DISTRO" = "debian" ]; then
-            sudo debootstrap --arch=arm64 --variant=minbase --include=systemd-sysv,iproute2,procps,nano,ca-certificates bookworm rootfs http://deb.debian.org/debian
+            sudo debootstrap --arch=arm64 --variant=minbase --include=systemd-sysv,iproute2,procps,nano,ca-certificates,curl bookworm rootfs http://deb.debian.org/debian
             sudo chroot rootfs passwd -d root
-            sudo mkdir -p rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
-            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I $TERM\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
+            printf 'nameserver 10.0.2.3\nnameserver 8.8.8.8\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
+            sudo mkdir -p rootfs/etc/systemd/network rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
+            printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n' | sudo tee rootfs/etc/systemd/network/20-wired.network >/dev/null
+            sudo chroot rootfs systemctl enable systemd-networkd || true
+            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I xterm-256color\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
           elif [ "$DISTRO" = "ubuntu" ]; then
-            sudo debootstrap --arch=arm64 --variant=minbase --include=systemd-sysv,iproute2,procps,nano,ca-certificates noble rootfs http://ports.ubuntu.com/ubuntu-ports
+            sudo debootstrap --arch=arm64 --variant=minbase --include=systemd-sysv,iproute2,procps,nano,ca-certificates,curl noble rootfs http://ports.ubuntu.com/ubuntu-ports
             sudo chroot rootfs passwd -d root
-            sudo mkdir -p rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
-            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I $TERM\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
+            printf 'nameserver 10.0.2.3\nnameserver 8.8.8.8\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
+            sudo mkdir -p rootfs/etc/systemd/network rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
+            printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n' | sudo tee rootfs/etc/systemd/network/20-wired.network >/dev/null
+            sudo chroot rootfs systemctl enable systemd-networkd || true
+            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I xterm-256color\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
           elif [ "$DISTRO" = "arch" ]; then
             curl -fSL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz -o arch.tar.gz
             sudo tar -xzf arch.tar.gz -C rootfs
-            sudo mkdir -p rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
-            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I $TERM\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
+            printf 'nameserver 10.0.2.3\nnameserver 8.8.8.8\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
+            sudo mkdir -p rootfs/etc/systemd/network rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
+            printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n' | sudo tee rootfs/etc/systemd/network/20-wired.network >/dev/null
+            printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I xterm-256color\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
           fi
 
           sudo mkfs.ext4 -d rootfs -F "out/${DISTRO}-rootfs.img" "${DISK_MB}M"
