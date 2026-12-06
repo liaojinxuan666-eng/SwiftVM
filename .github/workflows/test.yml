@@ -1,0 +1,92 @@
+name: Test SwiftVM
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_url:
+        description: "Optional URL to a 16KB-page ARM64 Linux Image for full boot test"
+        type: string
+        required: false
+        default: ""
+      initrd_url:
+        description: "Optional URL to initramfs.cpio.gz"
+        type: string
+        required: false
+        default: ""
+      boot_timeout:
+        description: "Linux boot test timeout in seconds"
+        type: string
+        required: false
+        default: "30"
+
+jobs:
+  test:
+    name: Test on macOS (Apple Silicon)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build test targets
+        run: |
+          make -j$(sysctl -n hw.ncpu) all
+
+      - name: Run FDT unit test
+        run: |
+          make test-fdt
+
+      - name: Run ARM64 JIT + PL011 + PSCI smoke test
+        run: |
+          make smoke-test
+
+      - name: Run Linux 16KB kernel boot test (optional)
+        if: ${{ inputs.kernel_url != '' }}
+        env:
+          KERNEL_URL: ${{ inputs.kernel_url }}
+          INITRD_URL: ${{ inputs.initrd_url }}
+          BOOT_TIMEOUT: ${{ inputs.boot_timeout }}
+        run: |
+          mkdir -p build/boot_test
+          curl -fSL "$KERNEL_URL" -o build/boot_test/Image
+          EXTRA_ARGS=""
+          if [ -n "$INITRD_URL" ]; then
+            curl -fSL "$INITRD_URL" -o build/boot_test/initrd
+            EXTRA_ARGS="--initrd build/boot_test/initrd"
+          fi
+          python3 - << 'EOF'
+          import os, subprocess, sys
+
+          timeout = int(os.environ.get("BOOT_TIMEOUT", "30"))
+          cmd = [
+              "./build/swiftvm",
+              "--kernel", "build/boot_test/Image",
+              "--ram", "1024",
+              "--cpus", "2",
+              "--cmdline", "console=ttyAMA0 earlycon=pl011,0x09000000 rdinit=/bin/sh",
+          ]
+          if os.path.exists("build/boot_test/initrd"):
+              cmd += ["--initrd", "build/boot_test/initrd"]
+
+          try:
+              p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+              out = p.stdout.decode("utf-8", errors="replace")
+          except subprocess.TimeoutExpired as e:
+              out = (e.stdout or b"").decode("utf-8", errors="replace")
+
+          with open("build/boot_test/boot.log", "w", encoding="utf-8") as f:
+              f.write(out)
+
+          print(out[-4000:])
+          if "Linux version" not in out:
+              print("ERROR: Did not observe 'Linux version' banner in UART output", file=sys.stderr)
+              sys.exit(1)
+          print("Linux boot banner verified!")
+          EOF
+
+      - name: Upload Linux boot log
+        if: ${{ always() && inputs.kernel_url != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftvm-linux-boot-log
+          path: build/boot_test/boot.log
+          if-no-files-found: ignore
