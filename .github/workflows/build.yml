@@ -11,6 +11,10 @@ on:
         description: "Build iOS ARM64 static library (build/ios/libswiftvm.a)"
         type: boolean
         default: true
+      build_ios_ipa:
+        description: "Build iOS SwiftVM.ipa & SwiftVM.tipa (XcodeGen)"
+        type: boolean
+        default: true
 
 jobs:
   build:
@@ -33,10 +37,19 @@ jobs:
           ls -lh build/swiftvm build/test_fdt
 
       - name: Build iOS static library
-        if: ${{ inputs.build_ios_lib }}
+        if: ${{ inputs.build_ios_lib || inputs.build_ios_ipa }}
         run: |
           make -j$(sysctl -n hw.ncpu) ios-lib
           ls -lh build/ios/libswiftvm.a
+
+      - name: Install XcodeGen and package IPA / TIPA
+        if: ${{ inputs.build_ios_ipa }}
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          chmod +x ios/scripts/package_ipa.sh
+          ./ios/scripts/package_ipa.sh
+          ./ios/scripts/package_ipa.sh --trollstore
+          ls -lh build/SwiftVM.ipa build/SwiftVM.tipa
 
       - name: Upload macOS build artifacts
         if: ${{ inputs.build_macos }}
@@ -54,5 +67,13 @@ jobs:
           name: swiftvm-ios-lib
           path: |
             build/ios/libswiftvm.a
-            ios/SwiftVMBridge.h
-            ios/SwiftVMView.swift
+            ios/SwiftVM/SwiftVMBridge.h
+
+      - name: Upload iOS IPA & TIPA artifacts
+        if: ${{ inputs.build_ios_ipa }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftvm-ios-app
+          path: |
+            build/SwiftVM.ipa
+            build/SwiftVM.tipa
