@@ -1,0 +1,58 @@
+name: Build SwiftVM
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_macos:
+        description: "Build macOS ARM64 CLI (build/swiftvm)"
+        type: boolean
+        default: true
+      build_ios_lib:
+        description: "Build iOS ARM64 static library (build/ios/libswiftvm.a)"
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    name: Build on macOS (Apple Silicon)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain info
+        run: |
+          uname -a
+          clang --version
+          xcodebuild -version
+
+      - name: Build macOS CLI
+        if: ${{ inputs.build_macos }}
+        run: |
+          make -j$(sysctl -n hw.ncpu) all
+          ls -lh build/swiftvm build/test_fdt
+
+      - name: Build iOS static library
+        if: ${{ inputs.build_ios_lib }}
+        run: |
+          make -j$(sysctl -n hw.ncpu) ios-lib
+          ls -lh build/ios/libswiftvm.a
+
+      - name: Upload macOS build artifacts
+        if: ${{ inputs.build_macos }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftvm-macos-arm64
+          path: |
+            build/swiftvm
+            build/test_fdt
+
+      - name: Upload iOS static library artifact
+        if: ${{ inputs.build_ios_lib }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftvm-ios-lib
+          path: |
+            build/ios/libswiftvm.a
+            ios/SwiftVMBridge.h
+            ios/SwiftVMView.swift
