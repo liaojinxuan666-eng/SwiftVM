@@ -52,18 +52,18 @@ smoke-test: $(B)/swiftvm
 # ---- iOS static library: build/ios/libswiftvm.a ----
 IOS_SDK = $(shell xcrun --sdk iphoneos --show-sdk-path)
 IOS_CC = xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=17.0 -isysroot $(IOS_SDK)
-IOS_CFLAGS = -std=c11 -Wall -Wextra -O2 -g -Icore -Ihost -Idevices -Iboard -Iios
+IOS_CFLAGS = -std=c11 -Wall -Wextra -O2 -g -Icore -Ihost -Idevices -Iboard
 IB = build/ios
 
 IOS_C_SRC = $(wildcard core/*.c) $(wildcard devices/*.c) $(wildcard board/*.c) \
-            host/jit_region.c host/disk.c host/svm_runtime.c ios/SwiftVMBridge.c
+            host/jit_region.c host/disk.c host/svm_runtime.c
 IOS_OBJ = $(patsubst %.c,$(IB)/%.o,$(IOS_C_SRC)) $(IB)/host/enter.o
 
 $(IB)/core/mmu.o: core/mmu.c core/*.h host/*.h
 	@mkdir -p $(dir $@)
 	$(IOS_CC) $(IOS_CFLAGS) -mgeneral-regs-only -c $< -o $@
 
-$(IB)/%.o: %.c core/*.h devices/*.h board/*.h host/*.h ios/*.h
+$(IB)/%.o: %.c core/*.h host/*.h devices/*.h board/*.h
 	@mkdir -p $(dir $@)
 	$(IOS_CC) $(IOS_CFLAGS) -c $< -o $@
 
