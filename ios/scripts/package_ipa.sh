@@ -20,7 +20,7 @@ xcodebuild -project SwiftVM.xcodeproj -scheme SwiftVM -configuration Release \
     -derivedDataPath "$DD" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
     build > "$DD.buildlog" 2>&1 || {
-    grep -E "error:|BUILD" "$DD.buildlog" | sort -u
+    tail -n 60 "$DD.buildlog"
     echo "==> the build failed; nothing packaged" >&2
     exit 1
 }
