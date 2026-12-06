@@ -7,7 +7,7 @@ CORE_OBJ = $(B)/classify.o $(B)/operands.o $(B)/translate.o $(B)/dispatch.o \
 DEV_OBJ  = $(B)/gicv3.o $(B)/timer.o $(B)/pl011.o $(B)/pl031.o $(B)/pcie.o \
            $(B)/virtio.o $(B)/virtio_blk.o $(B)/virtio_net.o $(B)/virtio_balloon.o
 BOARD_OBJ = $(B)/fdt.o $(B)/linux_board.o
-HOST_OBJ  = $(B)/jit_region.o $(B)/enter.o $(B)/disk.o $(B)/svm_runtime.o
+HOST_OBJ  = $(B)/jit_region.o $(B)/enter.o $(B)/disk.o $(B)/net_nat.o $(B)/svm_runtime.o
 
 all: $(B)/swiftvm $(B)/test_fdt
 
@@ -56,7 +56,7 @@ IOS_CFLAGS = -std=c11 -Wall -Wextra -O2 -g -Icore -Ihost -Idevices -Iboard
 IB = build/ios
 
 IOS_C_SRC = $(wildcard core/*.c) $(wildcard devices/*.c) $(wildcard board/*.c) \
-            host/jit_region.c host/disk.c host/svm_runtime.c
+            host/jit_region.c host/disk.c host/net_nat.c host/svm_runtime.c
 IOS_OBJ = $(patsubst %.c,$(IB)/%.o,$(IOS_C_SRC)) $(IB)/host/enter.o
 
 $(IB)/core/mmu.o: core/mmu.c core/*.h host/*.h
