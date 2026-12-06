@@ -30,11 +30,11 @@ enum DeskAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
     static let key = "swiftvm.appearance"
     var id: String { rawValue }
-    var title: String {
+    func title(lang: AppLanguage) -> String {
         switch self {
-        case .system: return "System"
-        case .light: return "Light"
-        case .dark: return "Dark"
+        case .system: return L10n.t("System", "跟随系统", lang: lang)
+        case .light: return L10n.t("Light", "浅色", lang: lang)
+        case .dark: return L10n.t("Dark", "深色", lang: lang)
         }
     }
     var style: UIUserInterfaceStyle {
@@ -141,7 +141,7 @@ enum ByteText {
     static func string(_ bytes: UInt64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
-        formatter.allowedUnits = [.useGB, .useMB]
+        formatter.allowedUnits = [.useGB, .useMB, .useKB]
         formatter.includesUnit = true
         return formatter.string(fromByteCount: Int64(clamping: bytes))
     }

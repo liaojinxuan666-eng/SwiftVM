@@ -1,14 +1,59 @@
 import Foundation
 
+enum DistroPreset: String, CaseIterable, Identifiable, Codable {
+    case alpine, debian, ubuntu, arch, custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .alpine: return "Alpine Linux"
+        case .debian: return "Debian 12"
+        case .ubuntu: return "Ubuntu 24.04"
+        case .arch: return "Arch Linux ARM"
+        case .custom: return "Custom Linux"
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .alpine: return "ALPINE"
+        case .debian: return "DEBIAN"
+        case .ubuntu: return "UBUNTU"
+        case .arch: return "ARCH"
+        case .custom: return "LINUX"
+        }
+    }
+
+    var defaultCmdline: String {
+        switch self {
+        case .alpine:
+            return "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait init=/sbin/swiftvm-init"
+        case .debian, .ubuntu, .arch:
+            return "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait"
+        case .custom:
+            return "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait"
+        }
+    }
+
+    var recommendedRAM: Int {
+        switch self {
+        case .alpine: return 512
+        case .debian, .ubuntu, .arch, .custom: return 1024
+        }
+    }
+}
+
 struct LinuxVM: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var name: String
+    var preset: DistroPreset = .custom
     var kernelFile: String
     var initrdFile: String?
     var diskFile: String?
     var ramMB: Int = 1024
     var ncpus: Int = 2
-    var cmdline: String = "console=ttyAMA0 earlycon=pl011,0x09000000"
+    var cmdline: String = "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait"
     var created: Date = Date()
     var lastUsed: Date?
 
@@ -24,9 +69,21 @@ struct LinuxVM: Identifiable, Codable, Hashable {
         "\(ramMB) MB RAM · \(ncpus) vCPU"
     }
 
-    var lastUsedText: String {
-        guard let lastUsed else { return "Never" }
+    var bytesUsed: UInt64 {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return 0
+        }
+        return items.reduce(0) { acc, url in
+            let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            return acc + UInt64(max(sz, 0))
+        }
+    }
+
+    func lastUsedText(lang: AppLanguage) -> String {
+        guard let lastUsed else { return L10n.t("Never", "从未启动", lang: lang) }
         let fmt = RelativeDateTimeFormatter()
+        fmt.locale = Locale(identifier: L10n.isChinese(lang) ? "zh_Hans" : "en_US")
         fmt.unitsStyle = .abbreviated
         return fmt.localizedString(for: lastUsed, relativeTo: Date())
     }
@@ -75,13 +132,20 @@ final class Machines: ObservableObject {
         }
     }
 
+    func update(_ vm: LinuxVM) {
+        if let idx = all.firstIndex(where: { $0.id == vm.id }) {
+            all[idx] = vm
+            save()
+        }
+    }
+
     func delete(_ vm: LinuxVM) {
         try? FileManager.default.removeItem(at: vm.directory)
         all.removeAll { $0.id == vm.id }
         save()
     }
 
-    func createVM(name: String, kernelSrc: URL, initrdSrc: URL?, diskSrc: URL?,
+    func createVM(name: String, preset: DistroPreset, kernelSrc: URL, initrdSrc: URL?, diskSrc: URL?,
                   ramMB: Int, ncpus: Int, cmdline: String) -> LinuxVM? {
         let id = UUID()
         let dir = Self.rootDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
@@ -102,36 +166,72 @@ final class Machines: ObservableObject {
                 try copySecurityScoped(from: diskSrc, to: dir.appendingPathComponent(dName!))
             }
 
-            let vm = LinuxVM(id: id, name: name.isEmpty ? "Linux ARM64" : name,
-                             kernelFile: kName, initrdFile: rName, diskFile: dName,
-                             ramMB: ramMB, ncpus: ncpus, cmdline: cmdline)
+            let vm = LinuxVM(
+                id: id,
+                name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? preset.title : name,
+                preset: preset,
+                kernelFile: kName,
+                initrdFile: rName,
+                diskFile: dName,
+                ramMB: ramMB,
+                ncpus: ncpus,
+                cmdline: cmdline
+            )
             all.insert(vm, at: 0)
             save()
             lastError = nil
             return vm
         } catch {
             try? FileManager.default.removeItem(at: dir)
-            lastError = "Failed to import VM files: \(error.localizedDescription)"
+            lastError = L10n.t("Failed to import VM files: \(error.localizedDescription)",
+                               "导入虚拟机文件失败：\(error.localizedDescription)")
             return nil
         }
     }
 
-    /// Creates a built-in bare-metal ARM64 smoke-test VM so you can verify JIT + PL011 + PSCI on device immediately.
-    func ensureSmokeTestVM() -> LinuxVM {
-        if let existing = all.first(where: { $0.name == "ARM64 Smoke Test" }) {
-            return existing
+    enum FileSlot { case kernel, initrd, disk }
+
+    func replaceFile(for id: UUID, slot: FileSlot, source: URL) -> Bool {
+        guard let idx = all.firstIndex(where: { $0.id == id }) else { return false }
+        var vm = all[idx]
+        let fileName: String
+        switch slot {
+        case .kernel: fileName = "Image"
+        case .initrd: fileName = "initrd.cpio.gz"
+        case .disk: fileName = "rootfs.img"
         }
-        let id = UUID()
-        let dir = Self.rootDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let imgURL = dir.appendingPathComponent("Image")
-        try? Self.buildSmokeImageData().write(to: imgURL, options: .atomic)
-        let vm = LinuxVM(id: id, name: "ARM64 Smoke Test", kernelFile: "Image",
-                         initrdFile: nil, diskFile: nil, ramMB: 64, ncpus: 1,
-                         cmdline: "console=ttyAMA0")
-        all.insert(vm, at: 0)
+        do {
+            try copySecurityScoped(from: source, to: vm.directory.appendingPathComponent(fileName))
+            switch slot {
+            case .kernel: vm.kernelFile = fileName
+            case .initrd: vm.initrdFile = fileName
+            case .disk: vm.diskFile = fileName
+            }
+            all[idx] = vm
+            save()
+            lastError = nil
+            return true
+        } catch {
+            lastError = L10n.t("Failed to replace file: \(error.localizedDescription)",
+                               "替换文件失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func removeOptionalFile(for id: UUID, slot: FileSlot) {
+        guard let idx = all.firstIndex(where: { $0.id == id }) else { return }
+        var vm = all[idx]
+        switch slot {
+        case .kernel: return
+        case .initrd:
+            if let url = vm.initrdURL { try? FileManager.default.removeItem(at: url) }
+            vm.initrdFile = nil
+        case .disk:
+            if let url = vm.diskURL { try? FileManager.default.removeItem(at: url) }
+            vm.diskFile = nil
+        }
+        all[idx] = vm
         save()
-        return vm
     }
 
     private func copySecurityScoped(from src: URL, to dst: URL) throws {
@@ -141,41 +241,5 @@ final class Machines: ObservableObject {
             try FileManager.default.removeItem(at: dst)
         }
         try FileManager.default.copyItem(at: src, to: dst)
-    }
-
-    private static func buildSmokeImageData() -> Data {
-        var hdr = [UInt8](repeating: 0, count: 64)
-        func put32(_ arr: inout [UInt8], _ off: Int, _ v: UInt32) {
-            arr[off] = UInt8(v & 0xff)
-            arr[off + 1] = UInt8((v >> 8) & 0xff)
-            arr[off + 2] = UInt8((v >> 16) & 0xff)
-            arr[off + 3] = UInt8((v >> 24) & 0xff)
-        }
-        func put64(_ arr: inout [UInt8], _ off: Int, _ v: UInt64) {
-            put32(&arr, off, UInt32(v & 0xffffffff))
-            put32(&arr, off + 4, UInt32(v >> 32))
-        }
-        put32(&hdr, 0x00, 0x14000010) // b +0x40
-        put32(&hdr, 0x04, 0xd503201f) // nop
-        put64(&hdr, 0x08, 0x00080000) // text_offset
-        put64(&hdr, 0x10, 0x00010000) // image_size
-        put32(&hdr, 0x38, 0x644d5241) // "ARM\x64"
-
-        var code: [UInt32] = [0xd2a12001] // movz x1, #0x0900, lsl #16
-        for b in "SWIFTVM_IOS_OK\n".utf8 {
-            code.append(0x52800000 | (UInt32(b) << 5) | 2) // movz w2, #b
-            code.append(0xb9000022)                        // str w2, [x1]
-        }
-        code.append(0xd2800100) // movz x0, #0x0008
-        code.append(0xf2b08000) // movk x0, #0x8400, lsl #16
-        code.append(0xd4000002) // hvc #0 (PSCI SYSTEM_OFF)
-        code.append(0x14000000) // b .
-
-        var out = Data(hdr)
-        for insn in code {
-            var le = insn.littleEndian
-            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
-        }
-        return out
     }
 }

@@ -7,14 +7,35 @@ final class JITManager: ObservableObject {
 
     static let jitRegionBytes: Int = 256 * 1024 * 1024
 
+    enum Route {
+        case checking
+        case debugger
+        case selfRoute(String)
+        case unavailable
+    }
+
     @Published var isReady: Bool = false
-    @Published var routeDescription: String = "Checking JIT…"
+    @Published var route: Route = .checking
     @Published var availableMemoryBytes: UInt64 = 0
 
     private var trapInstalled = false
 
     private init() {
         bootstrap()
+    }
+
+    func statusText(lang: AppLanguage) -> String {
+        switch route {
+        case .checking:
+            return L10n.t("Checking JIT…", "正在检测 JIT…", lang: lang)
+        case .debugger:
+            return L10n.t("Ready (StikDebug / Debugger)", "已就绪（StikDebug / 调试器）", lang: lang)
+        case .selfRoute(let name):
+            return L10n.t("Ready (\(name))", "已就绪（\(name)）", lang: lang)
+        case .unavailable:
+            return L10n.t("Not enabled — launch via StikDebug, TrollStore, or jailbreak",
+                          "未启用 — 请通过 StikDebug、TrollStore 或越狱环境启动", lang: lang)
+        }
     }
 
     func bootstrap() {
@@ -30,28 +51,27 @@ final class JITManager: ObservableObject {
         if henge_ios_jit_is_available() {
             isReady = true
             if let r = henge_ios_jit_self_route() {
-                routeDescription = "Ready (\(String(cString: r)))"
+                route = .selfRoute(String(cString: r))
             } else {
-                routeDescription = "Ready (StikDebug / Debugger)"
+                route = .debugger
             }
             return
         }
 
-        // Try StikDebug / debugger trap route first, then self MAP_JIT (TrollStore / jailbreak).
         if henge_ios_jit_prewarm(Self.jitRegionBytes) {
             isReady = true
-            routeDescription = "Ready (StikDebug / Debugger)"
+            route = .debugger
             return
         }
         if henge_ios_jit_prewarm_self(Self.jitRegionBytes) {
             isReady = true
-            let route = henge_ios_jit_self_route().map { String(cString: $0) } ?? "MAP_JIT"
-            routeDescription = "Ready (\(route))"
+            let name = henge_ios_jit_self_route().map { String(cString: $0) } ?? "MAP_JIT"
+            route = .selfRoute(name)
             return
         }
 
         isReady = false
-        routeDescription = "Not enabled — launch via StikDebug, TrollStore, or jailbreak"
+        route = .unavailable
     }
 
     func openStikDebug() {

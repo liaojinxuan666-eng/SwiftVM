@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// Adapted directly from Henge's HomeView: one featured Linux VM hero card and one big action button.
 struct HomeView: View {
+    @AppStorage(AppLanguage.key) private var langRaw = AppLanguage.system.rawValue
     @ObservedObject private var machines = Machines.shared
     @ObservedObject private var jit = JITManager.shared
     @Binding var running: LinuxVM?
 
     @State private var chosen: UUID?
     @State private var showCreate = false
+    @State private var editingVM: LinuxVM?
+    @State private var pendingDelete: LinuxVM?
+
+    private var lang: AppLanguage { AppLanguage(rawValue: langRaw) ?? .system }
 
     private var activeVM: LinuxVM? {
         if let chosen, let vm = machines.all.first(where: { $0.id == chosen }) { return vm }
@@ -25,9 +29,16 @@ struct HomeView: View {
                     if let vm = activeVM {
                         vmHeroCard(vm)
                         HStack(spacing: 10) {
-                            FactTile(title: "Memory", value: "\(vm.ramMB) MB")
-                            FactTile(title: "CPUs", value: "\(vm.ncpus) vCPU")
-                            FactTile(title: "Last used", value: vm.lastUsedText)
+                            FactTile(title: L10n.t("Disk", "磁盘占用", lang: lang),
+                                     value: ByteText.string(vm.bytesUsed))
+                            FactTile(title: L10n.t("Last used", "上次使用", lang: lang),
+                                     value: vm.lastUsedText(lang: lang))
+                        }
+                        HStack(spacing: 10) {
+                            FactTile(title: L10n.t("Memory", "内存", lang: lang),
+                                     value: "\(vm.ramMB) MB")
+                            FactTile(title: L10n.t("CPUs", "核心数", lang: lang),
+                                     value: "\(vm.ncpus) vCPU")
                         }
                         otherVMs(besides: vm)
                     } else {
@@ -42,21 +53,36 @@ struct HomeView: View {
             .navigationTitle("SwiftVM")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("New Linux VM…") { showCreate = true }
-                        Button("Create ARM64 Smoke Test") {
-                            let smoke = machines.ensureSmokeTestVM()
-                            chosen = smoke.id
-                        }
-                    } label: {
+                    Button { showCreate = true } label: {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Add a VM")
+                    .accessibilityLabel(L10n.t("New Linux VM", "新建 Linux 虚拟机", lang: lang))
                 }
             }
             .sheet(isPresented: $showCreate) {
                 CreateVMView { created in
                     chosen = created.id
+                }
+            }
+            .sheet(item: $editingVM) { vm in
+                VMDetailView(vm: vm) {
+                    if chosen == vm.id { chosen = nil }
+                }
+            }
+            .confirmationDialog(
+                L10n.t("Delete this virtual machine?", "确定要删除这台虚拟机吗？", lang: lang),
+                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button(L10n.t("Delete VM & Disk Files", "删除虚拟机及镜像文件", lang: lang), role: .destructive) {
+                    if let vm = pendingDelete {
+                        machines.delete(vm)
+                        if chosen == vm.id { chosen = nil }
+                    }
+                    pendingDelete = nil
+                }
+                Button(L10n.t("Cancel", "取消", lang: lang), role: .cancel) {
+                    pendingDelete = nil
                 }
             }
             .task {
@@ -75,11 +101,19 @@ struct HomeView: View {
                     .fill(Desk.raised.opacity(0.55))
                     .frame(height: 170)
                 VStack(spacing: 10) {
-                    Image(systemName: "terminal.fill")
-                        .font(.system(size: 46, weight: .light))
+                    Text(vm.preset.badge)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(Desk.accentLight)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Desk.accent.opacity(0.14), in: Capsule())
+
+                    Image(systemName: "terminal.fill")
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(Desk.accentLight)
+
                     Text(vm.cmdline)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(Desk.dim)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
@@ -87,39 +121,43 @@ struct HomeView: View {
                 }
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(vm.name).font(.system(size: 24, weight: .bold)).foregroundStyle(Desk.text)
                     Text(vm.summary).font(.system(size: 14)).foregroundStyle(Desk.dim)
                 }
                 Spacer()
-                Button(role: .destructive) {
-                    machines.delete(vm)
-                    if chosen == vm.id { chosen = nil }
-                } label: {
+                Button { editingVM = vm } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Desk.text)
+                        .padding(10)
+                        .background(Desk.raised.opacity(0.65), in: Circle())
+                }
+                Button(role: .destructive) { pendingDelete = vm } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 15))
                         .foregroundStyle(Desk.dim)
                         .padding(10)
-                        .background(Desk.raised.opacity(0.6), in: Circle())
+                        .background(Desk.raised.opacity(0.65), in: Circle())
                 }
             }
             .padding(.horizontal, 4)
 
             if jit.isReady {
-                Button("Start") {
+                Button(L10n.t("Start", "启动", lang: lang)) {
                     machines.markUsed(vm.id)
                     running = vm
                 }
                 .buttonStyle(DeskButtonStyle())
             } else {
-                Button("Enable JIT") {
+                Button(L10n.t("Enable JIT", "启用 JIT", lang: lang)) {
                     jit.refresh()
                     if !jit.isReady { jit.openStikDebug() }
                 }
                 .buttonStyle(DeskButtonStyle())
 
-                Text(jit.routeDescription)
+                Text(jit.statusText(lang: lang))
                     .font(.system(size: 13))
                     .foregroundStyle(Desk.dim)
                     .multilineTextAlignment(.center)
@@ -137,19 +175,14 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 190)
                 .background(Desk.raised.opacity(0.5), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            Text("No Linux VM yet").font(.system(size: 24, weight: .bold))
-            Text("Import an ARM64 16KB Linux Image from Files, or run the built-in ARM64 smoke test.")
+            Text(L10n.t("No Linux VM yet", "还没有 Linux 虚拟机", lang: lang))
+                .font(.system(size: 24, weight: .bold))
+            Text(L10n.t("Import a 16KB-page ARM64 Linux kernel Image and a Debian, Ubuntu, Arch, or Alpine rootfs from Files.",
+                        "从「文件」导入 16KB 页 ARM64 Linux 内核 Image 与 Debian、Ubuntu、Arch 或 Alpine 磁盘镜像即可启动。",
+                        lang: lang))
                 .font(.system(size: 15)).foregroundStyle(Desk.dim).multilineTextAlignment(.center)
-            Button("New Linux VM") { showCreate = true }.buttonStyle(DeskButtonStyle())
-            Button("Run Built-in Smoke Test") {
-                let smoke = machines.ensureSmokeTestVM()
-                chosen = smoke.id
-                if jit.isReady {
-                    machines.markUsed(smoke.id)
-                    running = smoke
-                }
-            }
-            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Desk.accentLight)
+            Button(L10n.t("New Linux VM", "新建 Linux 虚拟机", lang: lang)) { showCreate = true }
+                .buttonStyle(DeskButtonStyle())
         }
         .padding(14)
         .deskCard(radius: 30)
@@ -159,14 +192,15 @@ struct HomeView: View {
     private func otherVMs(besides shown: LinuxVM) -> some View {
         let rest = machines.all.filter { $0.id != shown.id }
         if !rest.isEmpty {
-            DeskHeading("Other VMs")
+            DeskHeading(L10n.t("Other VMs", "其他虚拟机", lang: lang))
             VStack(spacing: 0) {
                 ForEach(rest) { other in
                     Button { chosen = other.id } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(other.name).font(.system(size: 16, weight: .medium)).foregroundStyle(Desk.text)
-                                Text(other.summary).font(.system(size: 13)).foregroundStyle(Desk.dim)
+                                Text("\(other.preset.badge) · \(other.summary)")
+                                    .font(.system(size: 13)).foregroundStyle(Desk.dim)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Desk.faint)
