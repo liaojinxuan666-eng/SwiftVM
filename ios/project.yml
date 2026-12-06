@@ -5,6 +5,11 @@ options:
     iOS: "17.0"
   createIntermediateGroups: true
 
+packages:
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    from: 1.2.0
+
 settings:
   base:
     SWIFTVM_BUNDLE_IDENTIFIER: com.swiftvm.app
@@ -27,6 +32,8 @@ targets:
           - "Info.plist"
           - "SwiftVM.entitlements"
           - "SwiftVM.personal.entitlements"
+    dependencies:
+      - package: SwiftTerm
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SWIFTVM_BUNDLE_IDENTIFIER)
