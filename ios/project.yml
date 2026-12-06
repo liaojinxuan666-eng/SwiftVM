@@ -1,0 +1,59 @@
+name: SwiftVM
+options:
+  bundleIdPrefix: com.swiftvm
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFTVM_BUNDLE_IDENTIFIER: com.swiftvm.app
+    SWIFTVM_ENTITLEMENTS: SwiftVM/SwiftVM.entitlements
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: YES
+    ENABLE_BITCODE: NO
+    SWIFT_VERSION: "5.0"
+    SWIFT_OPTIMIZATION_LEVEL: "-O"
+    GCC_OPTIMIZATION_LEVEL: "2"
+    CLANG_C_LANGUAGE_STANDARD: c11
+
+targets:
+  SwiftVM:
+    type: application
+    platform: iOS
+    sources:
+      - path: SwiftVM
+        excludes:
+          - "Info.plist"
+          - "SwiftVM.entitlements"
+          - "SwiftVM.personal.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SWIFTVM_BUNDLE_IDENTIFIER)
+        PRODUCT_NAME: SwiftVM
+        CODE_SIGN_STYLE: Automatic
+        INFOPLIST_FILE: SwiftVM/Info.plist
+        CODE_SIGN_ENTITLEMENTS: $(SWIFTVM_ENTITLEMENTS)
+        SWIFT_OBJC_BRIDGING_HEADER: SwiftVM/SwiftVMBridge.h
+        TARGETED_DEVICE_FAMILY: "1,2"
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/../core"
+          - "$(SRCROOT)/../host"
+          - "$(SRCROOT)/../devices"
+          - "$(SRCROOT)/../board"
+          - "$(SRCROOT)/SwiftVM"
+          - "$(SRCROOT)/SwiftVM/Native"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../build/ios"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lswiftvm"
+          - "-lpthread"
+    preBuildScripts:
+      - name: Build SwiftVM engine static library
+        script: |
+          set -e
+          cd "$SRCROOT/.."
+          make ios-lib
+        basedOnDependencyAnalysis: false
