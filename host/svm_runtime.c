@@ -16,12 +16,14 @@
 #include "disk.h"
 #include "linux_board.h"
 #include "machine.h"
+#include "net_nat.h"
 
 struct SvmInstance {
     HvMachine m;
     HvCpu cpus[HV_MAX_CPUS];
     SvmLinuxBoard board;
     HvDisk disk;
+    SvmNetNat *nat;
     int has_disk;
     int ncpus;
 
@@ -122,14 +124,21 @@ SvmInstance *svm_create(const SvmConfig *cfg, char *err, size_t errlen) {
     vm->ncpus = ncpus;
 
     uint64_t ram_mb = cfg->ram_mb ? cfg->ram_mb : 1024;
+    static const uint8_t guest_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
     if (svm_linux_board_create(&vm->board, &vm->m, vm->cpus, ncpus, ram_mb << 20,
-                               vm->has_disk ? &vm->disk : NULL, NULL) != 0) {
+                               vm->has_disk ? &vm->disk : NULL, guest_mac) != 0) {
         if (err && errlen) snprintf(err, errlen, "failed to create Linux virt board (%llu MB RAM)",
                                     (unsigned long long)ram_mb);
         if (vm->has_disk) hv_disk_close(&vm->disk);
         hv_machine_free(&vm->m);
         free(vm);
         return NULL;
+    }
+
+    if (vm->board.net) {
+        vm->nat = svm_net_nat_create(&vm->m, vm->board.net);
+        vm->board.poll = svm_net_nat_deliver;
+        vm->board.poll_opaque = vm->nat;
     }
 
     if (cfg->uart_tx && vm->board.uart) {
@@ -143,6 +152,7 @@ SvmInstance *svm_create(const SvmConfig *cfg, char *err, size_t errlen) {
         .cmdline = cfg->cmdline,
     };
     if (svm_linux_board_load(&vm->board, &lp, err, errlen) != 0) {
+        svm_net_nat_destroy(vm->nat);
         svm_linux_board_destroy(&vm->board);
         if (vm->has_disk) hv_disk_close(&vm->disk);
         hv_machine_free(&vm->m);
@@ -161,7 +171,6 @@ int svm_start(SvmInstance *vm) {
     if (pthread_create(&vm->kicker_thread, NULL, kicker_main, vm) == 0)
         vm->kicker_started = 1;
 
-    /* Start secondary CPUs first so they park in CPU_OFF wait before CPU 0 issues PSCI CPU_ON */
     for (int i = vm->ncpus - 1; i >= 0; i--) {
         CpuThreadArg *a = malloc(sizeof(*a));
         if (!a) return -1;
@@ -214,6 +223,8 @@ void svm_stop(SvmInstance *vm) {
 void svm_destroy(SvmInstance *vm) {
     if (!vm) return;
     svm_stop(vm);
+    svm_net_nat_destroy(vm->nat);
+    vm->nat = NULL;
     svm_linux_board_destroy(&vm->board);
     if (vm->has_disk) hv_disk_close(&vm->disk);
     hv_machine_free(&vm->m);
