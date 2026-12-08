@@ -9,6 +9,7 @@ struct HomeView: View {
     @State private var chosen: UUID?
     @State private var showCreate = false
     @State private var editingVM: LinuxVM?
+    @State private var installingVM: LinuxVM?
     @State private var pendingDelete: LinuxVM?
 
     private var lang: AppLanguage { AppLanguage(rawValue: langRaw) ?? .system }
@@ -60,8 +61,21 @@ struct HomeView: View {
                 }
             }
             .sheet(isPresented: $showCreate) {
-                CreateVMView { created in
+                CreateVMView { created, shouldInstall in
                     chosen = created.id
+                    if shouldInstall {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            installingVM = created
+                        }
+                    }
+                }
+            }
+            .sheet(item: $installingVM) { vm in
+                LinuxInstallerView(vm: vm) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        machines.markUsed(vm.id)
+                        running = machines.all.first(where: { $0.id == vm.id }) ?? vm
+                    }
                 }
             }
             .sheet(item: $editingVM) { vm in
@@ -127,6 +141,14 @@ struct HomeView: View {
                     Text(vm.summary).font(.system(size: 14)).foregroundStyle(Desk.dim)
                 }
                 Spacer()
+                Button { installingVM = vm } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Desk.accentLight)
+                        .padding(10)
+                        .background(Desk.raised.opacity(0.65), in: Circle())
+                }
+                .accessibilityLabel(L10n.t("Linux Installer", "运行安装向导", lang: lang))
                 Button { editingVM = vm } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 15))

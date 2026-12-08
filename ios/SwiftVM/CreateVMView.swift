@@ -6,23 +6,24 @@ struct CreateVMView: View {
     @AppStorage(AppLanguage.key) private var langRaw = AppLanguage.system.rawValue
     @ObservedObject private var machines = Machines.shared
 
-    let onCreated: (LinuxVM) -> Void
+    let onCreated: (LinuxVM, Bool) -> Void
 
     @State private var preset: DistroPreset = .debian
     @State private var name = "Debian 12"
     @State private var ramMB = 1024
     @State private var ncpus = 2
     @State private var cmdline = DistroPreset.debian.defaultCmdline
+    @State private var runInstallerAfterCreate = true
 
     @State private var kernelURL: URL?
     @State private var initrdURL: URL?
     @State private var diskURL: URL?
 
-    enum PickerKind: Identifiable {
+    enum PickerKind {
         case kernel, initrd, disk
-        var id: Int { hashValue }
     }
-    @State private var activePicker: PickerKind?
+    @State private var pickingKind: PickerKind = .kernel
+    @State private var showPicker = false
 
     private var lang: AppLanguage { AppLanguage(rawValue: langRaw) ?? .system }
 
@@ -58,11 +59,26 @@ struct CreateVMView: View {
 
                 Section(L10n.t("Boot Files", "引导文件", lang: lang)) {
                     fileRow(L10n.t("Kernel (Image)", "内核 (Image)", lang: lang),
-                            url: kernelURL, required: true) { activePicker = .kernel }
+                            url: kernelURL, required: true) {
+                        pickingKind = .kernel
+                        showPicker = true
+                    }
                     fileRow(L10n.t("Disk (rootfs.img)", "磁盘镜像 (rootfs.img)", lang: lang),
-                            url: diskURL, required: false) { activePicker = .disk }
+                            url: diskURL, required: false) {
+                        pickingKind = .disk
+                        showPicker = true
+                    }
                     fileRow(L10n.t("Initrd (optional)", "Initrd（可选）", lang: lang),
-                            url: initrdURL, required: false) { activePicker = .initrd }
+                            url: initrdURL, required: false) {
+                        pickingKind = .initrd
+                        showPicker = true
+                    }
+                }
+
+                Section(L10n.t("First-Boot Setup", "首次安装向导", lang: lang)) {
+                    Toggle(L10n.t("Run LinuxInstaller (user, password, packages)",
+                                  "创建后启动安装向导（设用户名、密码、装工具）", lang: lang),
+                           isOn: $runInstallerAfterCreate)
                 }
 
                 Section(L10n.t("Kernel Bootargs", "内核启动参数", lang: lang)) {
@@ -85,7 +101,7 @@ struct CreateVMView: View {
                                                       kernelSrc: kernelURL, initrdSrc: initrdURL,
                                                       diskSrc: diskURL, ramMB: ramMB,
                                                       ncpus: ncpus, cmdline: cmdline) {
-                            onCreated(vm)
+                            onCreated(vm, runInstallerAfterCreate)
                             dismiss()
                         }
                     }
@@ -93,17 +109,15 @@ struct CreateVMView: View {
                 }
             }
             .fileImporter(
-                isPresented: Binding(get: { activePicker != nil }, set: { if !$0 { activePicker = nil } }),
+                isPresented: $showPicker,
                 allowedContentTypes: [.data, .item]
             ) { result in
                 guard case let .success(url) = result else { return }
-                switch activePicker {
+                switch pickingKind {
                 case .kernel: kernelURL = url
                 case .initrd: initrdURL = url
                 case .disk: diskURL = url
-                case .none: break
                 }
-                activePicker = nil
             }
         }
     }

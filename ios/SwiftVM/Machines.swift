@@ -1,5 +1,10 @@
 import Foundation
 
+enum GuestOS: String, CaseIterable, Identifiable, Codable {
+    case linux, macos, windows
+    var id: String { rawValue }
+}
+
 enum DistroPreset: String, CaseIterable, Identifiable, Codable {
     case alpine, debian, ubuntu, arch, custom
 
@@ -29,9 +34,7 @@ enum DistroPreset: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .alpine:
             return "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait init=/sbin/swiftvm-init"
-        case .debian, .ubuntu, .arch:
-            return "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait"
-        case .custom:
+        case .debian, .ubuntu, .arch, .custom:
             return "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait"
         }
     }
@@ -46,6 +49,7 @@ enum DistroPreset: String, CaseIterable, Identifiable, Codable {
 
 struct LinuxVM: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
+    var osKind: GuestOS = .linux
     var name: String
     var preset: DistroPreset = .custom
     var kernelFile: String
@@ -56,6 +60,57 @@ struct LinuxVM: Identifiable, Codable, Hashable {
     var cmdline: String = "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait"
     var created: Date = Date()
     var lastUsed: Date?
+    var isInstalled: Bool = false
+    var username: String?
+    var hostname: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, osKind, name, preset, kernelFile, initrdFile, diskFile
+        case ramMB, ncpus, cmdline, created, lastUsed, isInstalled, username, hostname
+    }
+
+    init(id: UUID = UUID(), osKind: GuestOS = .linux, name: String, preset: DistroPreset = .custom,
+         kernelFile: String, initrdFile: String? = nil, diskFile: String? = nil,
+         ramMB: Int = 1024, ncpus: Int = 2,
+         cmdline: String = "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait",
+         created: Date = Date(), lastUsed: Date? = nil,
+         isInstalled: Bool = false, username: String? = nil, hostname: String? = nil) {
+        self.id = id
+        self.osKind = osKind
+        self.name = name
+        self.preset = preset
+        self.kernelFile = kernelFile
+        self.initrdFile = initrdFile
+        self.diskFile = diskFile
+        self.ramMB = ramMB
+        self.ncpus = ncpus
+        self.cmdline = cmdline
+        self.created = created
+        self.lastUsed = lastUsed
+        self.isInstalled = isInstalled
+        self.username = username
+        self.hostname = hostname
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        osKind = try c.decodeIfPresent(GuestOS.self, forKey: .osKind) ?? .linux
+        name = try c.decode(String.self, forKey: .name)
+        preset = try c.decodeIfPresent(DistroPreset.self, forKey: .preset) ?? .custom
+        kernelFile = try c.decode(String.self, forKey: .kernelFile)
+        initrdFile = try c.decodeIfPresent(String.self, forKey: .initrdFile)
+        diskFile = try c.decodeIfPresent(String.self, forKey: .diskFile)
+        ramMB = try c.decodeIfPresent(Int.self, forKey: .ramMB) ?? 1024
+        ncpus = try c.decodeIfPresent(Int.self, forKey: .ncpus) ?? 2
+        cmdline = try c.decodeIfPresent(String.self, forKey: .cmdline)
+            ?? "console=ttyAMA0 earlycon=pl011,0x09000000 root=/dev/vda rw rootwait"
+        created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
+        lastUsed = try c.decodeIfPresent(Date.self, forKey: .lastUsed)
+        isInstalled = try c.decodeIfPresent(Bool.self, forKey: .isInstalled) ?? false
+        username = try c.decodeIfPresent(String.self, forKey: .username)
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname)
+    }
 
     var directory: URL {
         Machines.rootDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
@@ -66,7 +121,10 @@ struct LinuxVM: Identifiable, Codable, Hashable {
     var diskURL: URL? { diskFile.map { directory.appendingPathComponent($0) } }
 
     var summary: String {
-        "\(ramMB) MB RAM · \(ncpus) vCPU"
+        if let u = username, !u.isEmpty, let h = hostname, !h.isEmpty {
+            return "\(u)@\(h) · \(ramMB) MB · \(ncpus) vCPU"
+        }
+        return "\(ramMB) MB RAM · \(ncpus) vCPU"
     }
 
     var bytesUsed: UInt64 {
@@ -132,6 +190,15 @@ final class Machines: ObservableObject {
         }
     }
 
+    func markInstalled(_ id: UUID, username: String, hostname: String) {
+        if let idx = all.firstIndex(where: { $0.id == id }) {
+            all[idx].isInstalled = true
+            all[idx].username = username
+            all[idx].hostname = hostname
+            save()
+        }
+    }
+
     func update(_ vm: LinuxVM) {
         if let idx = all.firstIndex(where: { $0.id == vm.id }) {
             all[idx] = vm
@@ -168,6 +235,7 @@ final class Machines: ObservableObject {
 
             let vm = LinuxVM(
                 id: id,
+                osKind: .linux,
                 name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? preset.title : name,
                 preset: preset,
                 kernelFile: kName,
