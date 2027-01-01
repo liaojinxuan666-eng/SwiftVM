@@ -3,14 +3,21 @@
 
 #include "virtio.h"
 
-/* virtio-net with one queue pair. The host side of the network is a pair of
-   hooks: `transmit` gets every frame the guest sends, and frames for the guest
-   go in through hv_virtio_net_receive. No backend is attached yet. */
+#define HV_VIRTIO_NET_MAX_FRAME 65550
+
+/* virtio-net with one queue pair. The host side of the network is a set of
+   hooks: `transmit` gets every frame the guest sends, `rx_ready` is invoked
+   when the guest posts new RX buffers or finishes a TX batch (under device
+   lock), and frames for the guest go in through hv_virtio_net_receive. */
 typedef struct HvVirtioNet {
     HvVirtio vio;
     void (*transmit)(void *opaque, const uint8_t *frame, uint32_t len);
+    void (*rx_ready)(void *opaque);
     void *opaque;
     uint64_t tx_frames, rx_frames, rx_dropped;
+    HvVirtqElem tx_elem;
+    HvVirtqElem rx_elem;
+    uint8_t tx_frame[HV_VIRTIO_NET_MAX_FRAME];
 } HvVirtioNet;
 
 HvVirtioNet *hv_virtio_net_create(HvMachine *m, HvPcie *bus, const uint8_t mac[6]);
