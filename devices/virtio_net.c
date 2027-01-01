@@ -8,39 +8,41 @@
 #define RXQ 0
 #define TXQ 1
 #define HDR_LEN 12 /* virtio_net_hdr with num_buffers (VERSION_1) */
-#define MAX_FRAME 65550
 
 static void notify(HvVirtio *v, int q) {
     HvVirtioNet *n = v->dev;
-    if (q != TXQ) return; /* new receive buffers: nothing waiting to deliver */
-    static HvVirtqElem e;
-    static uint8_t frame[MAX_FRAME];
+    if (q == RXQ) {
+        if (n->rx_ready) n->rx_ready(n->opaque);
+        return;
+    }
+    if (q != TXQ) return;
     int any = 0;
-    while (hv_virtq_pop(v, q, &e) > 0) {
-        uint32_t len = hv_virtq_read(v, &e, HDR_LEN, frame, sizeof frame);
-        if (n->transmit) n->transmit(n->opaque, frame, len);
+    while (hv_virtq_pop(v, q, &n->tx_elem) > 0) {
+        uint32_t len = hv_virtq_read(v, &n->tx_elem, HDR_LEN, n->tx_frame, sizeof n->tx_frame);
+        if (n->transmit && len > 0) n->transmit(n->opaque, n->tx_frame, len);
         n->tx_frames++;
-        hv_virtq_push(v, q, &e, 0);
+        hv_virtq_push(v, q, &n->tx_elem, 0);
         any = 1;
     }
     if (any) hv_virtio_interrupt(v);
+    if (any && n->rx_ready) n->rx_ready(n->opaque);
 }
 
 int hv_virtio_net_receive(HvVirtioNet *n, const uint8_t *frame, uint32_t len) {
+    if (!n || !frame || len == 0) return 1;
     HvVirtio *v = &n->vio;
-    static HvVirtqElem e;
-    if (!(v->status & 4) || !v->q[RXQ].enabled || hv_virtq_pop(v, RXQ, &e) <= 0) return 0;
-    if (hv_virtq_writable(&e) < HDR_LEN + len) { /* too small for it: drop the frame, return the buffer */
-        hv_virtq_push(v, RXQ, &e, 0);
+    if (!(v->status & 4) || !v->q[RXQ].enabled || hv_virtq_pop(v, RXQ, &n->rx_elem) <= 0) return 0;
+    if (hv_virtq_writable(&n->rx_elem) < HDR_LEN + len) { /* too small for it: drop the frame, return the buffer */
+        hv_virtq_push(v, RXQ, &n->rx_elem, 0);
         hv_virtio_interrupt(v);
         n->rx_dropped++;
         return 1;
     }
     uint8_t hdr[HDR_LEN] = {0};
     hdr[10] = 1; /* num_buffers */
-    hv_virtq_write(v, &e, 0, hdr, HDR_LEN);
-    hv_virtq_write(v, &e, HDR_LEN, frame, len);
-    hv_virtq_push(v, RXQ, &e, HDR_LEN + len);
+    hv_virtq_write(v, &n->rx_elem, 0, hdr, HDR_LEN);
+    hv_virtq_write(v, &n->rx_elem, HDR_LEN, frame, len);
+    hv_virtq_push(v, RXQ, &n->rx_elem, HDR_LEN + len);
     hv_virtio_interrupt(v);
     n->rx_frames++;
     return 1;

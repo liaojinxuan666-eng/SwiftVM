@@ -42,6 +42,12 @@ $(B)/test_fdt: tests/test_fdt.c $(B)/fdt.o | $(B)
 test-fdt: $(B)/test_fdt
 	$(B)/test_fdt
 
+$(B)/test_net_nat: tests/test_net_nat.c $(B)/net_nat.o | $(B)
+	$(CC) $(CFLAGS) $^ -lpthread -o $@
+
+test-net: $(B)/test_net_nat
+	$(B)/test_net_nat
+
 smoke-test: $(B)/swiftvm
 	python3 tests/make_smoke_image.py $(B)/smoke_Image
 	@OUT=$$($(B)/swiftvm --kernel $(B)/smoke_Image --ram 64 --cpus 1 2>&1); \
@@ -80,4 +86,4 @@ ios-lib: $(IB)/libswiftvm.a
 clean:
 	rm -rf $(B)
 
-.PHONY: all test-fdt smoke-test ios-lib clean
+.PHONY: all test-fdt test-net smoke-test ios-lib clean

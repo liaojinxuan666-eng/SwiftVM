@@ -50,6 +50,7 @@ jobs:
             --enable CONFIG_VIRTIO_BLK \
             --enable CONFIG_VIRTIO_NET \
             --enable CONFIG_VIRTIO_BALLOON \
+            --enable CONFIG_PACKET \
             --enable CONFIG_EXT4_FS \
             --enable CONFIG_DEVTMPFS \
             --enable CONFIG_DEVTMPFS_MOUNT \
@@ -83,13 +84,15 @@ jobs:
           if [ "$DISTRO" = "alpine" ]; then
             curl -fSL https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.3-aarch64.tar.gz -o alpine.tar.gz
             sudo tar -xzf alpine.tar.gz -C rootfs
-            printf 'nameserver 10.0.2.3\nnameserver 8.8.8.8\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
+            sudo rm -f rootfs/etc/resolv.conf
+            printf 'nameserver 10.0.2.3\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
             printf '#!/bin/sh\nmount -t proc proc /proc\nmount -t sysfs sysfs /sys\nmount -t devtmpfs devtmpfs /dev 2>/dev/null || true\nmkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null || true\nhostname swiftvm\nip link set lo up 2>/dev/null || ifconfig lo up\nip link set eth0 up 2>/dev/null || ifconfig eth0 up\nip addr add 10.0.2.15/24 dev eth0 2>/dev/null || ifconfig eth0 10.0.2.15 netmask 255.255.255.0\nip route add default via 10.0.2.2 2>/dev/null || route add default gw 10.0.2.2\nexport TERM=xterm-256color\nexport HOME=/root\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\necho "Welcome to Alpine ARM64 on SwiftVM! (IP: 10.0.2.15)"\nwhile true; do setsid /bin/sh -l </dev/ttyAMA0 >/dev/ttyAMA0 2>&1 || /bin/sh -l; done\n' | sudo tee rootfs/sbin/swiftvm-init >/dev/null
             sudo chmod +x rootfs/sbin/swiftvm-init
           elif [ "$DISTRO" = "debian" ]; then
             sudo debootstrap --arch=arm64 --variant=minbase --include=systemd-sysv,iproute2,procps,nano,ca-certificates,curl bookworm rootfs http://deb.debian.org/debian
             sudo chroot rootfs passwd -d root
-            printf 'nameserver 10.0.2.3\nnameserver 8.8.8.8\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
+            sudo rm -f rootfs/etc/resolv.conf
+            printf 'nameserver 10.0.2.3\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
             sudo mkdir -p rootfs/etc/systemd/network rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
             printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n' | sudo tee rootfs/etc/systemd/network/20-wired.network >/dev/null
             sudo chroot rootfs systemctl enable systemd-networkd || true
@@ -97,7 +100,8 @@ jobs:
           elif [ "$DISTRO" = "ubuntu" ]; then
             sudo debootstrap --arch=arm64 --variant=minbase --include=systemd-sysv,iproute2,procps,nano,ca-certificates,curl noble rootfs http://ports.ubuntu.com/ubuntu-ports
             sudo chroot rootfs passwd -d root
-            printf 'nameserver 10.0.2.3\nnameserver 8.8.8.8\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
+            sudo rm -f rootfs/etc/resolv.conf
+            printf 'nameserver 10.0.2.3\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
             sudo mkdir -p rootfs/etc/systemd/network rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
             printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n' | sudo tee rootfs/etc/systemd/network/20-wired.network >/dev/null
             sudo chroot rootfs systemctl enable systemd-networkd || true
@@ -105,9 +109,11 @@ jobs:
           elif [ "$DISTRO" = "arch" ]; then
             curl -fSL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz -o arch.tar.gz
             sudo tar -xzf arch.tar.gz -C rootfs
-            printf 'nameserver 10.0.2.3\nnameserver 8.8.8.8\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
-            sudo mkdir -p rootfs/etc/systemd/network rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d
+            sudo rm -f rootfs/etc/resolv.conf
+            printf 'nameserver 10.0.2.3\n' | sudo tee rootfs/etc/resolv.conf >/dev/null
+            sudo mkdir -p rootfs/etc/systemd/network rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d rootfs/etc/systemd/system/multi-user.target.wants
             printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n' | sudo tee rootfs/etc/systemd/network/20-wired.network >/dev/null
+            sudo ln -sf /usr/lib/systemd/system/systemd-networkd.service rootfs/etc/systemd/system/multi-user.target.wants/systemd-networkd.service
             printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty -o "-p -f -- \\\\u" --keep-baud 115200,57600,38400,9600 --autologin root %%I xterm-256color\n' | sudo tee rootfs/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf >/dev/null
           fi
 
