@@ -14,7 +14,8 @@ struct VMDetailView: View {
     @State private var ramMB: Int
     @State private var ncpus: Int
     @State private var cmdline: String
-    @State private var replaceSlot: Machines.FileSlot?
+    @State private var replaceSlot: Machines.FileSlot = .kernel
+    @State private var showReplacePicker = false
     @State private var confirmDelete = false
 
     private var lang: AppLanguage { AppLanguage(rawValue: langRaw) ?? .system }
@@ -66,21 +67,30 @@ struct VMDetailView: View {
                 }
 
                 Section(L10n.t("Boot Files", "引导与磁盘文件", lang: lang)) {
-                    Button { replaceSlot = .kernel } label: {
+                    Button {
+                        replaceSlot = .kernel
+                        showReplacePicker = true
+                    } label: {
                         HStack {
                             Text(L10n.t("Replace Kernel (Image)", "更换内核 (Image)", lang: lang)).foregroundStyle(Desk.text)
                             Spacer()
                             Text(currentVM.kernelFile).foregroundStyle(Desk.accentLight)
                         }
                     }
-                    Button { replaceSlot = .disk } label: {
+                    Button {
+                        replaceSlot = .disk
+                        showReplacePicker = true
+                    } label: {
                         HStack {
                             Text(L10n.t("Replace Disk (rootfs.img)", "更换磁盘 (rootfs.img)", lang: lang)).foregroundStyle(Desk.text)
                             Spacer()
                             Text(currentVM.diskFile ?? L10n.t("None", "无", lang: lang)).foregroundStyle(Desk.accentLight)
                         }
                     }
-                    Button { replaceSlot = .initrd } label: {
+                    Button {
+                        replaceSlot = .initrd
+                        showReplacePicker = true
+                    } label: {
                         HStack {
                             Text(L10n.t("Replace Initrd", "更换 Initrd", lang: lang)).foregroundStyle(Desk.text)
                             Spacer()
@@ -125,12 +135,11 @@ struct VMDetailView: View {
                 }
             }
             .fileImporter(
-                isPresented: Binding(get: { replaceSlot != nil }, set: { if !$0 { replaceSlot = nil } }),
+                isPresented: $showReplacePicker,
                 allowedContentTypes: [.data, .item]
             ) { result in
-                guard let slot = replaceSlot, case let .success(url) = result else { return }
-                _ = machines.replaceFile(for: vm.id, slot: slot, source: url)
-                replaceSlot = nil
+                guard case let .success(url) = result else { return }
+                _ = machines.replaceFile(for: vm.id, slot: replaceSlot, source: url)
             }
             .confirmationDialog(
                 L10n.t("Delete this virtual machine?", "确定要删除这台虚拟机吗？", lang: lang),

@@ -8,7 +8,7 @@
 - `devices/` — 标准 ARM64 Linux `virt` 外设：GICv3、ARM Generic Timer、PL011 UART、PL031 RTC、PCIe ECAM、VirtIO Block / Net / Balloon
 - `board/` — **SwiftVM 新增**：零依赖 FDT v17 设备树构造器（`fdt.c`）与 ARM64 Linux `Image` 引导主板（`linux_board.c`），包含 iOS `LEDGER_NO_FOOTPRINT` 绕过 Jetsam 内存限制逻辑
 - `host/` — 汇编上下文切换（`enter.S`）、双映射 JIT 区域管理（`jit_region.c`）、磁盘后端（`disk.c`）、多线程运行时（`svm_runtime.c`）与 macOS CLI（`main.c`）
-- `ios/` — iOS 静态库 C 桥接（`SwiftVMBridge.h/.c`）与 SwiftUI 串口终端示例（`SwiftVMView.swift`）
+- `ios/` — iOS 应用工程（`project.yml`、`scripts/package_ipa.sh`）、静态库 C 桥接与 JIT 管理（`SwiftVM/SwiftVMBridge.h`、`SwiftVM/Native/`）及 SwiftUI + SwiftTerm 终端界面（`SwiftVM/`）
 - `tests/` — FDT 构造器单元测试（`test_fdt.c`）
 
 ## 物理内存与中断映射
@@ -59,14 +59,18 @@ make
 
 按 `Ctrl-A` 再按 `X` 退出虚拟机。
 
-### 3. 编译 iOS 静态库
+### 3. 编译 iOS 静态库与 IPA / TIPA
 
 ```bash
 make ios-lib
 # 产物: build/ios/libswiftvm.a
+
+# 使用 XcodeGen 打包 IPA 或 TrollStore TIPA：
+./ios/scripts/package_ipa.sh
+./ios/scripts/package_ipa.sh --trollstore
 ```
 
-在 Xcode 工程中链接 `build/ios/libswiftvm.a`，将 `ios/SwiftVMBridge.h` 设为 Bridging Header，把 StikJIT / StikDebug / TrollStore 获取到的 `jit_rx` / `jit_rw` 指针传入 `svm_ios_start()` 即可运行。
+在 Xcode 工程中链接 `build/ios/libswiftvm.a`，将 `ios/SwiftVM/SwiftVMBridge.h` 设为 Bridging Header，由 `ios/SwiftVM/Native/henge-ios-jit.c` 通过 StikDebug / TrollStore / 越狱环境分配双映射 JIT 区域并调用 `svm_ios_start()` 启动。
 
 ## 开源协议
 
