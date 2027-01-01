@@ -17,7 +17,7 @@ DD="$IOS/build/DerivedData"
 mkdir -p "$IOS/build"
 xcodebuild -project SwiftVM.xcodeproj -scheme SwiftVM -configuration Release \
     -sdk iphoneos -destination 'generic/platform=iOS' \
-    -derivedDataPath "$DD" \
+    -derivedDataPath "$DD" -skipPackagePluginValidation \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
     build > "$DD.buildlog" 2>&1 || {
     tail -n 60 "$DD.buildlog"
